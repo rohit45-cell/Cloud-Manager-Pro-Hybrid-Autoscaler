@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Cloud Manager Pro: Hybrid Autoscaler</title>
+    <!-- Inter font for modern look -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+    <!-- Bootstrap 5 for responsive layout -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        /* Advanced Cloud Theme Styles */
+        :root {
+            --primary-color: #007bff; /* Bright Blue for primary action/data */
+            --spot-color: #ff9800; /* Orange for Spot Instances */
+            --success-color: #28a745; /* Green for running status */
+            --danger-color: #dc3545; /* Red for off/error */
+            --background-color: #f4f7fa; /* Light background */
+            --card-background: #ffffff;
+            --text-color: #1c2c36; /* Dark text */
+            --subtle-text: #6c757d;
+            --border-color: #e3e8ee;
+            --shadow-light: 0 4px 12px rgba(0, 0, 0, 0.07);
+        }
+
+        body {
+            padding: 20px;
+            background: var(--background-color);
+            font-family: 'Inter', sans-serif;
+            color: var(--text-color);
+        }
+
+        .container {
+            max-width: 1600px;
+        }
+
+        h1 {
+            font-weight: 900;
+            color: var(--primary-color);
+            margin-bottom: 25px !important;
+        }
+
+        .card {
+            border: none;
+            border-radius: 12px;
+            box-shadow: var(--shadow-light);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            background-color: var(--card-background);
+        }
+
+        /* VM Card Styling with Visual Distinction */
+        .vm-card {
+            padding: 12px !important;
+            border-left: 5px solid var(--primary-color) !important;
+            transition: all 0.2s ease;
+            cursor: default;
+            border-radius: 8px;
+        }
+        
+        .vm-card-spot {
+            border-left: 5px solid var(--spot-color) !important;
+        }
+        
+        .vm-card-off {
+            opacity: 0.6;
+            border-left: 5px solid var(--danger-color) !important;
+        }
+
+        .small-text {
+            font-size: 0.85rem;
+            color: var(--subtle-text);
+        }
+
+        /* Status Indicators */
+        .status-badge {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            margin-right: 5px;
+        }
+        .status-badge-ON, .status-badge-BUSY { background-color: var(--success-color); }
+        .status-badge-OFF { background-color: var(--danger-color); }
+        
+        /* Pulse Animation for Loading/Status */
+        @keyframes pulse-status {
+            0% { opacity: 0.5; }
+            50% { opacity: 1; }
+            100% { opacity: 0.5; }
+        }
+        .pulse-text {
+            animation: pulse-status 2s infinite ease-in-out;
+        }
+
+        /* Responsive Grid for VM List */
+        #vmList {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 10px;
+        }
+        
+        /* Button Styling */
+        .btn-spot {
+            background-color: var(--spot-color);
+            border-color: var(--spot-color);
+            color: white;
+            transition: background-color 0.2s;
+        }
+        .btn-spot:hover {
+            background-color: #e68900;
+            border-color: #e68900;
+            color: white;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="mb-4">⚡ Cloud Manager Pro: Hybrid Autoscaler</h1>
+        <div class="row mb-4 g-4"> 
+            
+            <div class="col-lg-12">
+                <div class="card p-4">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+                        <div>
+                            <h5 class="fw-bold">System Load & Prediction</h5>
+                            <p class="small-text text-muted pulse-text" id="statusNote">Loading system status...</p>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button id="btnScaleOutOD" class="btn btn-primary shadow-sm">Scale Out (On-Demand)</button>
+                            <button id="btnScaleOutSpot" class="btn btn-spot shadow-sm">Scale Out (Spot)</button>
+                            <button id="btnScaleIn" class="btn btn-danger shadow-sm">Scale In</button>
+                        </div>
+                    </div>
+                    <hr class="mt-0 mb-3" />
+                    <div style="min-height: 200px;">
+                        <canvas id="cpuChart" height="100"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-4">
+                <div class="card p-4 h-100">
+                    <h6 class="mb-3 fw-bold">📊 Quick Stats</h6>
+                    <ul class="list-group list-group-flush">
+                        <li class="list-group-item">Total VMs (Pool): <span id="totalVMs" class="fw-bold">-</span></li>
+                        <li class="list-group-item">Active VMs: <span id="activeVMs" class="fw-bold">-</span></li>
+                        <li class="list-group-item">Active Spot VMs: <span id="activeSpotVMs" class="text-danger fw-bold">-</span></li>
+                        <li class="list-group-item">Queue Size: <span id="queueSize" class="fw-bold">-</span></li>
+                        <li class="list-group-item">Load Balancer: <span id="lbMode" class="fw-bold">-</span></li>
+                        <li class="list-group-item">Avg CPU: <span id="recentAvgCPU" class="fw-bold text-primary">-</span></li>
+                    </ul>
+                </div>
+            </div>
+            
+            <div class="col-lg-8">
+                <div class="card p-4 h-100">
+                    <h6 class="mb-3 fw-bold">⚙️ Virtual Machines Detail</h6>
+                    <div id="vmList">
+                        <!-- VM cards will be rendered here -->
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card p-4 mb-4">
+            <h6 class="fw-bold">🚀 Send Test Request</h6>
+            <div class="input-group mb-2">
+                <input id="reqId" type="text" class="form-control" placeholder="request id (optional, e.g., 'user-123-api')" />
+                <button id="sendReq" class="btn btn-success">Send Request</button>
+            </div>
+            <pre id="reqResult" class="small-text p-2 border rounded mt-2 bg-light" style="min-height: 50px; overflow-x: auto;">Request result will appear here (JSON output).</pre>
+        </div>
+
+        <footer class="text-muted small">Intelligent Cloud Management System Simulator — Designed for Spot Instance Optimization.</footer>
+    </div>
+
+    <!-- JavaScript Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script>
+        const statusNote = document.getElementById('statusNote');
+        
+        // Initialize Chart.js for CPU utilization history
+        const cpuCtx = document.getElementById('cpuChart').getContext('2d');
+        const cpuChart = new Chart(cpuCtx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'Average CPU Utilization (%)',
+                    data: [],
+                    tension: 0.4, 
+                    borderColor: 'var(--primary-color)',
+                    backgroundColor: 'rgba(0, 123, 255, 0.1)', 
+                    fill: 'origin', 
+                    pointRadius: 3, 
+                    pointHoverRadius: 6,
+                    borderWidth: 3
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: true, position: 'top', labels: { usePointStyle: true } } },
+                scales: { 
+                    y: { 
+                        suggestedMin: 0, 
+                        suggestedMax: 100,
+                        title: { display: true, text: 'CPU %' },
+                        grid: { color: 'rgba(0,0,0,0.05)' }
+                    },
+                    x: {
+                        grid: { display: false },
+                        ticks: { display: false } 
+                    }
+                }
+            }
+        });
+
+        function getStatusBadgeClass(status) {
+            return `status-badge-${status.toUpperCase()}`;
+        }
+
+        async function fetchDashboard(){
+            try {
+                const res = await fetch('/api/dashboard');
+                if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+                const data = await res.json();
+                
+                // Update general stats
+                statusNote.classList.remove('pulse-text');
+                statusNote.innerText = `Auto-Scaling Active | Last updated: ${new Date().toLocaleTimeString()}`;
+                document.getElementById('totalVMs').innerText = data.total_vms;
+                document.getElementById('activeVMs').innerText = data.active_vms;
+                document.getElementById('activeSpotVMs').innerText = data.active_spot_vms;
+                document.getElementById('queueSize').innerText = data.queue_size;
+                document.getElementById('lbMode').innerText = data.load_balancer_mode.replace('_', ' ').toUpperCase();
+                // Display Avg CPU with 1 decimal place and the % symbol
+                document.getElementById('recentAvgCPU').innerText = `${data.recent_avg_cpu.toFixed(1)} %`;
+
+                // Update VM list
+                const vmList = document.getElementById('vmList');
+                vmList.innerHTML = '';
+                data.vm_status.forEach(vm => {
+                    const el = document.createElement('div');
+                    const badgeClass = getStatusBadgeClass(vm.status);
+                    const spotClass = vm.is_spot ? 'vm-card-spot' : '';
+                    const offClass = vm.status === 'OFF' ? 'vm-card-off' : '';
+                    const typeLabel = vm.is_spot ? 'SPOT' : 'ON-DEMAND';
+                    // CPU color changes based on load (> 75%)
+                    const cpuColor = vm.cpu_util > 75 && vm.status !== 'OFF' ? 'text-danger' : 'text-primary';
+                    
+                    el.className = `p-2 border rounded vm-card bg-white ${spotClass} ${offClass}`;
+                    el.innerHTML = `
+                        <strong class="text-dark">${vm.vm_id}</strong> <span class="badge bg-secondary">${typeLabel}</span>
+                        <div class="small-text mt-1">
+                            <span class="status-badge ${badgeClass}"></span>
+                            Status: <span class="fw-bold">${vm.status}</span> 
+                            • CPU: <span class="${cpuColor} fw-bold">${vm.cpu_util.toFixed(1)}%</span> 
+                            • Req: ${vm.requests}
+                        </div>
+                    `;
+                    vmList.appendChild(el);
+                });
+
+                // Update chart
+                const cpuArr = data.metrics_history.cpu || [];
+                const labels = cpuArr.map((_,i) => i+1);
+                cpuChart.data.labels = labels;
+                cpuChart.data.datasets[0].data = cpuArr;
+                cpuChart.update();
+            } catch(err){
+                console.error("Dashboard error:", err);
+                statusNote.innerText = 'Error connecting to API.';
+                statusNote.classList.add('pulse-text');
+            }
+        }
+
+        document.getElementById('sendReq').addEventListener('click', async ()=>{
+            const idInput = document.getElementById('reqId');
+            const resultDiv = document.getElementById('reqResult');
+            const id = idInput.value || undefined;
+            const body = id ? { request_id: id } : {};
+            
+            resultDiv.innerText = 'Sending request...'; 
+            
+            try {
+                const res = await fetch('/api/request', { 
+                    method: 'POST', 
+                    headers: {'Content-Type':'application/json'}, 
+                    body: JSON.stringify(body) 
+                });
+                const data = await res.json();
+                resultDiv.innerText = JSON.stringify(data, null, 2); 
+            } catch(err) {
+                resultDiv.innerText = `Request failed: ${err.message}`;
+                console.error("Request failed:", err);
+            }
+
+            fetchDashboard();
+            idInput.value = ''; 
+        });
+
+        async function manualScale(action, isSpot = false) {
+            const body = { action: action };
+            if (action === 'out') {
+                body.is_spot = isSpot;
+            }
+            await fetch('/api/scale', { 
+                method:'POST', 
+                headers:{'Content-Type':'application/json'}, 
+                body: JSON.stringify(body) 
+            });
+            fetchDashboard();
+        }
+
+        document.getElementById('btnScaleOutOD').addEventListener('click', () => manualScale('out', false));
+        document.getElementById('btnScaleOutSpot').addEventListener('click', () => manualScale('out', true));
+        document.getElementById('btnScaleIn').addEventListener('click', () => manualScale('in'));
+
+        // Polling: Update dashboard every 3 seconds
+        fetchDashboard();
+        setInterval(fetchDashboard, 3000); 
+    </script>
+</body>
+</html>
